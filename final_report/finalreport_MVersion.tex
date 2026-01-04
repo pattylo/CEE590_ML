@@ -1,0 +1,362 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[a4paper, margin=1in]{geometry}
+\usepackage{setspace}
+\usepackage{titling}
+\usepackage{titling}
+\usepackage{graphicx}
+\usepackage{lmodern}
+\usepackage{subcaption}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{float}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\newcommand{\blue}[1]{\textcolor{blue}{#1}}
+
+\makeatletter
+\renewenvironment{abstract}{%
+  \if@twocolumn
+    \section*{\abstractname}%
+  \else
+    \small
+    \begin{center}
+      \textbf{\abstractname}
+    \end{center}
+    \vspace{-0.5em}
+  \fi
+}{}
+\makeatother
+
+
+
+
+
+
+\setlength{\floatsep}{8pt plus 2pt minus 2pt} 
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt} 
+
+
+\title{Forecasting Stock Market Trends using\\[0.5ex] Learning-Based Time-Series Modeling Techniques}
+\author{Patrick Lo \and Mohammad Afrazi}
+
+\date{}  
+
+\setlength{\droptitle}{-8em}
+
+\begin{document}
+
+\maketitle
+\vspace{-3.5em}
+
+\begin{abstract}
+
+We forecast daily S\&P~500 log returns one step ahead using cross-asset information from equities, commodities, and cryptocurrencies. From the Kaggle ``US Stock Market'' dataset (2020--2022), we compute log returns, use a lagged PCA scheme to select ten informative assets, and train learning-based time-series models. LSTMs, TCNs, Transformers, and an MLP baseline take sliding windows of past multi-asset returns as input and predict the next-day S\&P~500 return. Across window sizes $W \in \{5,10,15,20\}$, all models reach test MSE on the order of $10^{-3}$, with sequence-aware architectures only modestly outperforming the MLP. The weak but non-zero predictability suggests better use in risk management and allocation pipelines than in stand-alone trading.
+\footnote{Project code available at:\blue{ \url{https://github.com/pattylo/CEE690_project_code}}}
+\end{abstract}
+
+\section{Introduction and Problem Description}
+
+Predicting stock market movements is highly challenging due to the market's volatility, non-linearity, and chaotic dynamics \cite{fischer2018deep}. Traditional time-series models such as  \cite{ariyo2014stock} or Kalman filter \cite{deepika2021efficient} struggle to capture complex temporal dependencies and non-linear interactions in financial data, which limits their forecasting accuracy and, in turn, impacts risk management and decision-making in finance \cite{khashei2011novel}. 
+
+We hypothesize that learning-based time-series models---specifically Long Short-Term Memory (LSTM) networks, Temporal Convolutional Networks (TCNs), and Transformer-based models---can better model long-range dependencies in stock price data. 
+
+Our goal is to forecast the daily log return of the S\&P~500 index using a panel of related financial assets. By systematically comparing LSTM, TCN, Transformer, and a multilayer perceptron (MLP) baseline architectures on the same dataset, we aim to quantify how much predictive signal can be extracted from recent market history and to what extent more expressive sequence models improve upon simpler baselines \cite{nelson2017stock}.
+
+
+\section{Data Description}
+
+To address our research question, we utilize the ``US Stock Market Dataset'' from Kaggle \cite{saketk511}, which contains a little over five years of daily observations and 36 features. The features consist of price and volume data for major indices (S\&P~500, Nasdaq~100), large-cap U.S. equities (Apple, Tesla, Microsoft, Nvidia, Google, Amazon, Netflix, Meta, Berkshire Hathaway), commodities (Crude Oil, Natural Gas, Gold, Silver, Copper), and cryptocurrencies (Bitcoin, Ethereum). Our prediction target is the S\&P~500 daily log return; all other asset series are treated as predictive covariates.
+
+To mitigate the effect of structural changes in earlier years and large differences in scale, we restrict the analysis to the period from January 2, 2020 to November 29, 2022, yielding a total of 718 trading days. For this period, the S\&P~500 daily log returns exhibit near-zero mean and substantial volatility: in the training split the mean is approximately $4.8\times 10^{-4}$ with a standard deviation of about $0.016$, while the valid split has almost identical dispersion. This confirms that we are working with a noisy, high-variance series, which makes accurate one-step-ahead prediction intrinsically difficult.
+
+\section{Pre-processing}
+
+\subsection{Log Returns}
+
+Directly modeling raw prices is problematic because price levels are non-stationary and live on very different scales across assets. To make the series more stationary and comparable, we compute log returns for each asset, defined as $r_k = \ln\!\left(P_k / P_{k-1}\right)$, where $P_k$ is the closing price at day $k$. This transformation normalizes price movements, stabilizes the variance, and focuses the models on relative changes rather than absolute levels. Figure~\ref{fig:all_asset_log_returns} shows the log-return trajectories for the major assets.
+
+
+% The first row of log returns is undefined and dropped, which introduces a single missing value per asset. After removing this initial row, no NaN values remain in any of the log-return columns. 
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.9\textwidth]{media/all_asset_log_returns.pdf}
+    \caption{Log-return transformed asset price series for all assets in the dataset.}
+    \label{fig:all_asset_log_returns}
+\end{figure}
+
+\subsection{Train--Test Split}
+We adopt an 80/20 chronological split to prevent look-ahead bias and repeat the procedure with two different durations to avoid potential data leakage. The first 574 days are used for training and the remaining 144 days for testing, which, after computing log returns, yield 573 training and 143 test observations for the S\&P~500 target. 
+
+\subsection{Lag-PCA for Dimension Reduction}
+The 36 raw price features are reduced to 10 inputs using Lag-PCA. Many of the original series are highly correlated and redundant, which would increase overfitting risk and computational cost without adding predictive value. A single PCA over the full period would also ignore market non-stationarity, since the relevance of drivers like crude oil or Bitcoin shifts over time.
+
+To address this, we perform a lag-principal component analysis (Lag-PCA) on the multivariate log-return panel. We slide a window of length $l = 70$ trading days across the 36 asset return series and, for each window, run PCA on all 36 features to obtain factor loadings. Within each window, we rank the original assets by their contribution to the first $n = 10$ principal components. Let $V \in \mathbb{R}^{36}$ be a global score vector whose $i$th entry $V_i$ tracks how often and how strongly asset $i$ is selected as important; if in a given window asset $i$ attains rank $\text{rank}_i \in \{1,\dots,36\}$, we update $V_i \leftarrow V_i + n \cdot \frac{1}{\text{rank}_i}$ so that assets that repeatedly appear near the top of the ranking accumulate larger scores. After sliding the window across the full sample, we select the 10 assets with the highest components of $V$. The resulting top-10 features are: \text{Ethereum, Natural\_Gas, Tesla, Crude\_oil, Netflix, Meta, Bitcoin, Silver, Nvidia, Amazon.} Figure~\ref{fig:pca_feature_importance} visualizes the aggregated Lag-PCA scores for all assets.
+
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.65\textwidth]{media/pca_feature_importance.pdf}
+    \caption{Lag-PCA scores for the selected top-10 assets.}
+
+    \label{fig:pca_feature_importance}
+\end{figure}
+
+
+\section{Modeling Approach}
+
+All models share the same prediction task: given the last $W$ days of log returns for the 10 selected assets, predict the S\&P~500 log return on the next day. We consider window sizes $W \in \{5, 10, 15, 20\}$.
+
+\subsection{Problem Formulation}
+
+Let $x_t \in \mathbb{R}^{10}$ be the vector of log returns of the selected assets on day $t$, and let $y_t$ denote the S\&P~500 log return on day $t$. For a lookback window of length $W$, each training example consists of the sequence $X_t = [x_{t-W+1}, \dots, x_t] \in \mathbb{R}^{W \times 10}$ and the target $y_{t+1}$, the next-day S\&P~500 log return. The task is a supervised univariate regression problem: we learn a function $f_\theta$ such that $\hat{y}_{t+1} = f_\theta(X_t)$ and estimate $\theta$ by minimizing the mean squared error (MSE)
+$L = \frac{1}{N} \sum_t \big(f_\theta(X_t) - y_{t+1}\big)^2.$
+
+
+% \subsection{Naive Baseline}
+
+% As a reference point, we use a naive model that always predicts zero next-day return, i.e., $\hat{y}^{\text{naive}}_{t+1} = 0$, reflecting the near-zero mean of daily S\&P~500 log returns. We report its test MSE alongside the learning-based models to show how much they improve over this trivial benchmark.
+
+
+\subsection{LSTM}
+We employ a multivariate LSTM whose input is a tensor of shape $(W, N)$, where $W$ denotes the window length and $N = 10$ the number of features. In our main experiments, the model consists of a single LSTM layer with $H = 32$ hidden units, followed by a dropout layer with rate $0.3$ and two fully connected (Linear) layers of sizes $32 \rightarrow 16 \rightarrow 1$. The hidden state at the final time step serves as a compact representation of the input window and is passed through the fully connected layers to produce a scalar prediction of the next-day log return.
+
+% Figure~\ref{fig:lstm_loss_curve} shows an example of training and test loss curves for the improved LSTM configuration.
+
+% \begin{figure}[htbp]
+%     \centering
+%     \includegraphics[width=0.45\linewidth]{media/training_loss_improved.pdf}
+%     \caption{Training and test loss (MSE, in $10^{-3}$ units) for the improved LSTM model with early stopping.}
+%     \label{fig:lstm_loss_curve}
+% \end{figure}
+
+
+\subsection{Temporal Convolutional Network (TCN)}
+For the Temporal Convolutional Network (TCN), we use a multivariate input tensor of shape $(W, N)$, with $W$ denoting the window length and $N = 10$ the number of features. The architecture consists of three temporal convolutional blocks with channel sizes $[32, 32, 32]$, kernel size $3$, exponentially increasing dilations, and causal padding. Each TemporalBlock applies two weight-normalized 1D convolutions followed by ReLU activations, dropout with rate $0.3$, and a residual connection. After the final block, we extract the last time-step’s feature map—consistent with the causal structure—and feed it into a two-layer fully connected head of sizes $32 \rightarrow 16 \rightarrow 1$ to produce the next-day log-return prediction.
+
+\subsection{Transformer}
+For the Transformer-based model, we again take as input a multivariate tensor of shape $(W, N)$, with $W$ the window length and $N = 10$ the number of features. Each input vector is first projected into a $d_{\text{model}} = 64$–dimensional embedding and augmented with sinusoidal positional encodings to preserve temporal structure. The sequence is then passed through a stack of three Transformer encoder layers, each comprising multi-head self-attention with four heads and a positionwise feedforward network of width 128, together with dropout of $0.2$. As in prior architectures, we use the representation at the final time step as a compressed summary of the input window and feed it through a two-layer prediction head to produce the next-day log-return estimate. 
+
+% Training follows the same protocol as our other models, using Adam optimization, gradient clipping, an 80/20 chronological validation split, and early stopping based on validation loss.
+
+\subsection{MLP Baseline}
+For the multilayer perceptron (MLP) baseline, the input window of shape $(W, N)$ is flattened into a single feature vector of dimension $WN$, discarding temporal structure and treating the model purely as a nonlinear regression function. The network consists of three hidden layers of sizes $256 \rightarrow 128 \rightarrow 64$, each followed by ReLU activation and dropout with rate $0.2$, and a final linear layer producing a scalar prediction of the next-day log return. This architecture serves as a time-agnostic benchmark against which the sequence-aware models can be compared. 
+
+% Training mirrors the procedures used for the other models, employing Adam optimization, gradient clipping, a chronological validation split, and early stopping based on validation loss.
+
+
+\subsection{Training Setup}
+All models are implemented in PyTorch and trained using the Adam optimizer with a learning rate of $10^{-3}$, mean squared error (MSE) loss, and a fixed random seed of 1234. For each architecture and window size $W$, we construct inputs using sliding windows and normalize all features for stable convergence. Training uses a batch size of 16 for up to 40 epochs. Note that hyperparameters are chosen to balance model capacity and computational cost rather than to exhaustively optimize performance, and more extensive tuning may further improve results.
+
+% For each architecture, we reserve the last 20\% of the training split as a validation set for model selection. Hyperparameters (e.g., hidden sizes, dropout rates, and the number of layers) and the choice of window size $W \in \{5,10,15,20\}$ are selected based on validation MSE, with early stopping to prevent overfitting.
+
+
+
+% All experiments are conducted in PyTorch on a CPU. The processed sliding-window tensors for both the training and test sets are serialized to \texttt{processed\_data.pkl} and reused across experiments to ensure reproducibility.
+
+
+
+% \subsection{Implementation Details}
+
+% All models are implemented in Python using PyTorch. We run experiments on a CPU-only machine (no GPU acceleration), with batch size 32 and a maximum of 100 training epochs per configuration. For each model and window length $W$, we reuse the same preprocessed sliding-window tensors stored in \texttt{processed\_data.pkl}, ensuring consistent data splits across experiments. Random seeds are fixed for reproducibility of the reported results.
+
+
+\section{Results}
+\subsection{Training Results}
+We first show the training results for all models and window sizes $W$ in Figure~\ref{fig:all_models_windows}.
+
+\begin{figure}[H]
+\centering
+% --------------------- ROW 1: LSTM ---------------------
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_LSTM_5.pdf}
+    \caption{LSTM ($W=5$)}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_LSTM_10.pdf}
+    \caption{LSTM ($W=10$)}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_LSTM_15.pdf}
+    \caption{LSTM ($W=15$)}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_LSTM_20.pdf}
+    \caption{LSTM ($W=20$)}
+\end{subfigure}
+
+\vspace{0.05cm}
+
+% --------------------- ROW 2: TCN ---------------------
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_TCN_5.pdf}
+    \caption{TCN ($W=5$)}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_TCN_10.pdf}
+    \caption{TCN ($W=10$)}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_TCN_15.pdf}
+    \caption{TCN ($W=15$)}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_TCN_20.pdf}
+    \caption{TCN ($W=20$)}
+\end{subfigure}
+
+\vspace{0.05cm}
+
+% --------------------- ROW 3: Transformer ---------------------
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_Transformer_5.pdf}
+    \caption{TF ($W=5$)}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_Transformer_10.pdf}
+    \caption{TF ($W=10$)}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_Transformer_15.pdf}
+    \caption{TF ($W=15$)}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_Transformer_20.pdf}
+    \caption{TF ($W=20$)}
+\end{subfigure}
+
+\vspace{0.05cm}
+
+% --------------------- ROW 4: MLP ---------------------
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_MLP_5.pdf}
+    \caption{MLP ($W=5$)}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_MLP_10.pdf}
+    \caption{MLP ($W=10$)}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_MLP_15.pdf}
+    \caption{MLP ($W=15$)}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.22\textwidth}
+    \includegraphics[width=\textwidth]{media/training_loss_improved_MLP_20.pdf}
+    \caption{MLP ($W=20$)}
+\end{subfigure}
+
+\caption{Training dynamics across all model configurations.}
+\label{fig:all_models_windows}
+\end{figure}
+Across all 16 trainings, the train loss decreases smoothly and then stabilizes, while the validation loss exhibits a shallower decline and remains close to the training curve, indicating limited overfitting and broadly consistent learning behavior across models and window sizes. From the LSTM and Transformer (TF) panels, we see that the training and validation losses rapidly decrease and then plateau at small values, indicating that the models quickly fit the available signal, consistent with a relatively simple predictive structure in the data.
+
+As for TCN, its loss curve is noticeably smoother, largely due to its feed-forward causal convolutions, which avoid the unstable gradient dynamics of recurrent or attention-based models. This produces a steadier and more predictable decline in loss compared to LSTM and Transformer architectures. Lastly, in the MLP training runs, we observe clear signs of overfitting: the validation loss begins to rise while the training loss continues to fall, indicating a degradation in generalization as the number of epochs increases.
+
+Across all window sizes, test MSE values remain roughly on the order of $10^{-3}$, in which, sequence-aware models (LSTM, TCN, Transformer) generally outperform the MLP baseline.
+
+\subsection{Qualitative Comparison of Architectures via Rollouts}
+
+To further evaluate the trained models, we conduct two quantitative rollout experiments on the S\&P~500 return predictions with $W=10$ trained models. First, we perform an open-loop rollout in which the model iteratively feeds its own forecasts back as inputs, without any recalibration, allowing prediction drift to accumulate over time. Second, we repeat the rollout but introduce a calibration step every 30 days, where the model is realigned using ground-truth observations. Note that we apply a simple statistical calibration step commonly used in quantitative finance, where model outputs are rescaled to match the empirical mean and standard deviation of the ground-truth returns. This adjustment corrects systematic bias and volatility misalignment in the raw predictions while preserving their relative structure: $\tilde{y}_i = \left( \hat{y}_i - \mu_{\text{pred}} \right) \frac{\sigma_{\text{true}}}{\sigma_{\text{pred}}} + \mu_{\text{true}}$. Figure \ref{fig:closeloop_pred} first shows the raw predictions compared to ground truth.
+\begin{figure}
+    \centering
+    \includegraphics[width=0.75\textwidth]{media/predictions_timeseries.pdf}
+    \caption{Raw predictions of log-returns.}
+    \label{fig:closeloop_pred}
+\end{figure}
+
+From above, it can be seen that LSTM and Transformer models accurately capture the temporal trend, while both TCN and MLP exhibit substantially more noise. This is expected: LSTM and Transformer architectures explicitly model sequential dependencies through gating and self-attention mechanisms, enabling them to extract low-signal temporal structure from financial returns. In contrast, TCN relies on fixed receptive fields and convolutional filters that emphasize local patterns, while the MLP ignores temporal structure altogether, leading both models to track high-frequency noise rather than the underlying trend. Table \ref{table:error} then summarizes the RMSE rollout trajectories.
+\begin{table}
+    \centering
+    \caption{Rollouts RMSE for each model}
+    \label{tab:rollout_rmse}
+    \begin{tabular}{lcc}
+        \hline
+        Model & Raw-rollouts RMSE & Calibrated-rollouts RMSE \\
+        \hline
+        LSTM        & 1.079451e{+03} & 1.224571e{+02} \\
+        TCN         & 1.091448e{+03} & 3.067587e{+02} \\
+        Transformer & 1.028667e{+03} & 4.008699e{+02} \\
+        MLP         & 3.254907e{+02} & 1.431440e{+02} \\
+        \hline
+    \end{tabular}
+    \label{table:error}
+\end{table}
+\begin{figure}
+    \centering
+
+    % Row 1: open-loop
+    \begin{subfigure}[b]{0.4\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{media/prediction_openloop.pdf}
+        \caption{Raw rollouts}
+        \label{fig:pred_openloop}
+    \end{subfigure}%
+    \hspace{0.02\textwidth}%
+    \begin{subfigure}[b]{0.4\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{media/prediction_error_openloop.pdf}
+        \caption{Raw rollouts error}
+        \label{fig:pred_err_openloop}
+    \end{subfigure}
+
+    % Row 2: calibrated closed-loop
+    \begin{subfigure}[b]{0.4\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{media/prediction_closeloop.pdf}
+        \caption{Calibrated rollouts}
+        \label{fig:pred_closeloop}
+    \end{subfigure}%
+    \hspace{0.02\textwidth}%
+    \begin{subfigure}[b]{0.4\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{media/prediction_error_closeloop.pdf}
+        \caption{Calibrated rollouts error}
+        \label{fig:pred_err_closeloop}
+    \end{subfigure}
+
+    \caption{Rollout predictions (left) and errors (right) for open-loop (top) and calibrated closed-loop (bottom).}
+    \label{fig:rollouts}
+     
+\end{figure}
+
+In Table~\ref{tab:rollout_rmse}, the MLP attains the best raw-rollout performance, as its static structure produces conservative predictions that drift less under iterative forecasting. In the calibration run, however, the LSTM achieves the lowest RMSE, indicating its ability to reproduce temporal dynamics once bias and scale are regularly corrected. In contrast, TCN and Transformer models underperform in rollouts: the TCN amplifies local noise, while the Transformer tends to overreact when run autoregressively, despite their capabilities to capture temporal trends. These behaviors underscore the inherently noisy and weakly predictable nature of stock returns. The rollouts are visualized in Figure \ref{fig:rollouts}.
+
+\subsection{Broader Impacts and Actionability of the Results}
+
+The achieved test MSE values correspond to root-mean-squared errors of about 1--2\% in daily S\&P~500 returns, comparable to the series’ unconditional volatility. This makes the models’ point forecasts unsuitable for aggressive standalone trading once costs and frictions are accounted for, but their modest and consistent gains over a naive baseline suggest a role as components in decision-support systems such as risk management, scenario analysis, and portfolio allocation. Because the models are trained on a relatively short and turbulent period, they should not be assumed to generalize across market regimes, and fully automated use without human oversight could increase, rather than reduce, risk. Deploying such models at scale may also have systemic impacts: overreliance on noisy forecasts can amplify herding behavior and contribute to procyclical risk-taking if many institutions react to similar signals. To mitigate these risks, deployments should combine our models with stress-testing, conservative limits, and human oversight, and treat forecasts as one input among many rather than a fully automated decision rule.
+
+
+
+
+\section{Conclusions and Future Work}
+
+In this project, we developed an end-to-end pipeline for multivariate financial forecasting, starting from raw multi-asset prices and producing sliding-window sequences of log returns for learning-based time-series models. Using Lag-PCA, we reduced the input space to a compact set of informative assets and trained four architectures (LSTM, TCN, Transformer, and an MLP baseline) for one-step-ahead prediction of S\&P~500 log returns. All models converged stably with test MSE on the order of $10^{-3}$; sequence-aware models offered only modest gains over the MLP in one of the tests, indicating a weak but non-zero predictive signal in recent cross-asset returns and highlighting the difficulty of forecasting daily equity movements.
+
+Future work includes adding macroeconomic and volatility features and adopting probabilistic forecasts with uncertainty estimates. In addition, extending the framework to multi-step and portfolio-level objectives is also worth exploring for better supporting practical risk management.
+
+% \section*{}
+
+\vspace{1.5em}
+
+\textbf{Code of Honor:} We, Mohammad Afrazi and Patrick Lo, affirm that we have adhered to the Duke University Honor Code in the completion of this project.
+
+
+\newpage
+
+% \renewcommand{\bibname}{References}
+\bibliographystyle{plain}
+\bibliography{Reference}
+
+\end{document}

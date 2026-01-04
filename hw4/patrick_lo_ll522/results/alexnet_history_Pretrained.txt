@@ -1,0 +1,17 @@
+AlexNet (Pretrained) Training History
+======================================================================
+Epoch 1/15: Loss=0.1158, Train Acc=95.25%, Test Acc=98.53%
+Epoch 2/15: Loss=0.0431, Train Acc=98.69%, Test Acc=98.53%
+Epoch 3/15: Loss=0.0306, Train Acc=98.96%, Test Acc=98.53%
+Epoch 4/15: Loss=0.0306, Train Acc=98.91%, Test Acc=98.53%
+Epoch 5/15: Loss=0.0363, Train Acc=98.96%, Test Acc=98.53%
+Epoch 6/15: Loss=0.0254, Train Acc=99.34%, Test Acc=98.53%
+Epoch 7/15: Loss=0.0259, Train Acc=99.18%, Test Acc=98.53%
+Epoch 8/15: Loss=0.0146, Train Acc=99.40%, Test Acc=98.53%
+Epoch 9/15: Loss=0.0251, Train Acc=99.29%, Test Acc=98.53%
+Epoch 10/15: Loss=0.0327, Train Acc=98.91%, Test Acc=100.00%
+Epoch 11/15: Loss=0.0322, Train Acc=98.91%, Test Acc=98.53%
+Epoch 12/15: Loss=0.0211, Train Acc=99.18%, Test Acc=98.53%
+Epoch 13/15: Loss=0.0212, Train Acc=99.13%, Test Acc=98.53%
+Epoch 14/15: Loss=0.0198, Train Acc=99.45%, Test Acc=98.53%
+Epoch 15/15: Loss=0.0149, Train Acc=99.40%, Test Acc=98.53%

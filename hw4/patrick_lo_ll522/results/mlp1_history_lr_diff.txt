@@ -1,0 +1,12 @@
+MLP with 1 Hidden Layer (128 nodes) Training History
+==================================================
+Epoch 1/50: Loss=1.8466, Test Acc=76.93%
+Epoch 2/50: Loss=0.6882, Test Acc=86.80%
+Epoch 3/50: Loss=0.4642, Test Acc=89.05%
+Epoch 4/50: Loss=0.3938, Test Acc=90.13%
+Epoch 5/50: Loss=0.3582, Test Acc=90.60%
+Epoch 6/50: Loss=0.3349, Test Acc=91.12%
+Epoch 7/50: Loss=0.3176, Test Acc=91.69%
+Epoch 8/50: Loss=0.3035, Test Acc=92.04%
+Epoch 9/50: Loss=0.2911, Test Acc=92.29%
+Epoch 10/50: Loss=0.2803, Test Acc=92.40%
